@@ -45,6 +45,7 @@ import {
 } from '../core/scene-transform';
 import { CursorState } from '../core/primitives';
 import { PrimitivesRenderer } from '../visuals/primitives-renderer';
+import { ConnectionHealth } from './connection-health';
 
 interface NetworkClientOptions {
   objects: Object3D;
@@ -98,6 +99,9 @@ export class NetworkClient {
   private readonly onStateReset: NetworkClientOptions['onStateReset'];
   private readonly worker: Worker;
   private readonly channel = new MessageChannel();
+  private readonly connectionHealth = new ConnectionHealth();
+  private connectionId = 0;
+  private stateFlushTimer: number | undefined;
 
   private topologyNames: string[] | null = null;
   private topologyResidues: Int32Array | null = null;
@@ -139,7 +143,6 @@ export class NetworkClient {
   private readonly lastSentSceneState: SceneStateTuple = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1];
   private readonly localInteractionIds = new Set<string>();
   private remoteInteractions: LiveInteractionState[] = [];
-  private hasPublishedAvatar = false;
   private hasSentSceneState = false;
   private nextCommandId = 1;
   private notificationHandler: ((message: string) => void) | null = null;
@@ -187,6 +190,9 @@ export class NetworkClient {
   }
 
   connect(host: string) {
+    this.stopStateFlush();
+    this.connectionId += 1;
+    this.connectionHealth.setStatus('connecting');
     writeSceneState(this.objects, this.lastSentSceneState);
     this.hasSentSceneState = true;
     this.localInteractionIds.clear();
@@ -207,7 +213,11 @@ export class NetworkClient {
     this.cartoonRenderer.visible = false;
     this.simpleCartoonRenderer.visible = false;
     this.liveRenderer.visible = true;
-    this.worker.postMessage({ host });
+    this.worker.postMessage({ host, connectionId: this.connectionId });
+  }
+
+  getConnectionHealth() {
+    return this.connectionHealth.snapshot(performance.now());
   }
 
   setNotificationHandler(handler: (message: string) => void) {
@@ -253,13 +263,12 @@ export class NetworkClient {
           },
         };
 
-    this.channel.port1.postMessage({ state });
+    this.connectionHealth.queueState(state.updates, state.removals);
   }
 
   updateLocalState(avatarComponents: AvatarComponentsState, cursors: CursorState[] = []) {
     const updates: Record<string, unknown> = {};
     const removals: string[] = [];
-
     writeSceneState(this.objects, this.currentSceneState);
     const sceneChanged = !this.hasSentSceneState
       || sceneStateChanged(this.currentSceneState, this.lastSentSceneState);
@@ -269,18 +278,12 @@ export class NetworkClient {
       this.hasSentSceneState = true;
     }
 
-    if (avatarComponents.length > 0) {
-      updates[`avatar.${this.localAvatarId}`] = {
-        playerid: this.localAvatarId,
-        name: this.localAvatarName,
-        color: this.localAvatarColor,
-        components: avatarComponents,
-      };
-      this.hasPublishedAvatar = true;
-    } else if (this.hasPublishedAvatar) {
-      removals.push(`avatar.${this.localAvatarId}`);
-      this.hasPublishedAvatar = false;
-    }
+    updates[`avatar.${this.localAvatarId}`] = {
+      playerid: this.localAvatarId,
+      name: this.localAvatarName,
+      color: this.localAvatarColor,
+      components: avatarComponents,
+    };
 
     const nextCursorKeys = new Set<string>();
     for (const cursor of cursors) {
@@ -319,15 +322,7 @@ export class NetworkClient {
       return;
     }
 
-    const state: SharedStateUpdate = {};
-    if (Object.keys(updates).length > 0) {
-      state.updates = updates;
-    }
-    if (removals.length > 0) {
-      state.removals = removals;
-    }
-
-    this.channel.port1.postMessage({ state });
+    this.connectionHealth.queueState(updates, removals);
   }
 
   runCommand(name: string, args?: Record<string, unknown>): Promise<unknown> {
@@ -348,29 +343,36 @@ export class NetworkClient {
   }
 
   setSharedState(updates: Record<string, unknown>, removals?: string[]) {
-    const state: SharedStateUpdate = {};
-    if (Object.keys(updates).length > 0) {
-      state.updates = updates;
-    }
-    if (removals && removals.length > 0) {
-      state.removals = removals;
-    }
-    if (!state.updates && !state.removals) {
-      return;
-    }
+    this.connectionHealth.queueState(updates, removals);
+  }
 
-    this.channel.port1.postMessage({ state });
+  private stopStateFlush() {
+    if (this.stateFlushTimer !== undefined) {
+      window.clearInterval(this.stateFlushTimer);
+      this.stateFlushTimer = undefined;
+    }
+  }
+
+  private flushState() {
+    const state = this.connectionHealth.takeStateUpdate(`update.index.${this.localAvatarId}`, performance.now());
+    if (state) this.channel.port1.postMessage({ state });
   }
 
   private onWorkerMessage = (event: MessageEvent<WorkerSendMessageData>) => {
     const message = event.data;
+    if (message.connectionId !== this.connectionId) return;
 
     if (message.event === 'open') {
+      this.connectionHealth.setStatus('connected');
+      this.stopStateFlush();
+      this.stateFlushTimer = window.setInterval(() => this.flushState(), 33);
       this.registerNotifyCommand();
       void this.runCommand('commands/list').then((result) => {
         this.setUserCommands(this.parseUserCommands(result));
       });
     } else if (message.event === 'close') {
+      this.stopStateFlush();
+      this.connectionHealth.setStatus('disconnected');
       this.setUserCommands([]);
       this.primitivesRenderer.clear();
       this.onStateReset();
@@ -379,6 +381,9 @@ export class NetworkClient {
     }
 
     const primitivesDelta = message.frame.state as SharedStateUpdate | undefined;
+    const now = performance.now();
+    this.connectionHealth.record(message.frame.frame, !!primitivesDelta, now);
+    this.connectionHealth.receiveStateIndex(primitivesDelta?.updates?.[`update.index.${this.localAvatarId}`], now);
     if (primitivesDelta && (primitivesDelta.updates || primitivesDelta.removals)) {
       this.primitivesRenderer.applyStateDelta(primitivesDelta.updates, primitivesDelta.removals);
       this.onStateDelta(primitivesDelta.updates, primitivesDelta.removals);

@@ -238,6 +238,7 @@ class SceneApp {
       getFrameSeek: () => this.frameSeek,
       getFramePlay: () => this.framePlay,
       getSkyboxOpacity: () => this.skyboxOpacity,
+      getConnectionHealth: () => this.networkClient.getConnectionHealth(),
       setSkyboxOpacity: opacity => this.setSkyboxOpacity(opacity),
       recenter: this.recenter,
       publishSharedState: (updates, removals) => this.networkClient.setSharedState(updates, removals),

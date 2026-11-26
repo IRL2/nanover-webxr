@@ -6,6 +6,7 @@ import twemoji from '@twemoji/api';
 import { setupXRPlaybackUI } from './xrPlaybackUI';
 import { showNotification } from './xrNotification';
 import type { UserCommand } from '../io/network-client';
+import type { ConnectionHealthSnapshot } from '../io/connection-health';
 import {
   forceType,
   forceScale,
@@ -35,6 +36,9 @@ let isConnectedToServer = false;
 let uiContainerRef: Container | undefined;
 let connectedRow: Container | undefined;
 let connectedControlsRow: Container | undefined;
+let connectionHealthText: UIText | undefined;
+let lastConnectionHealthLabel = '';
+let contextConnectionHealth: (() => ConnectionHealthSnapshot) | undefined;
 let playbackUI: ReturnType<typeof setupXRPlaybackUI> | undefined;
 let userCommandsPanel: Container | undefined;
 let renderUserCommands: ((commands: UserCommand[]) => void) | undefined;
@@ -57,7 +61,7 @@ const forceTypeButtons = new Map<ForceType, UIKitButton>();
 const ACTIVE_BUTTON_SHADE = 0x303030;
 const FORCE_BUTTON_COLOR = 0x5C6BC0;
 const PLAYBACK_PANEL_HEIGHT = 0.4;
-const CONNECTED_PANEL_HEIGHT = 0.7;
+const CONNECTED_PANEL_HEIGHT = 0.9;
 const FORCE_TYPE_OPTIONS: { value: ForceType; label: string }[] = [
     { value: 'gaussian', label: 'GAUSS' },
     { value: 'spring', label: 'SPRING' },
@@ -313,6 +317,7 @@ export interface XRUIContext {
     recenter: () => void;
     runCommand: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
     getSkyboxOpacity: () => number;
+    getConnectionHealth: () => ConnectionHealthSnapshot;
     setSkyboxOpacity: (opacity: number) => void;
     publishSharedState?: (updates: Record<string, unknown>, removals?: string[]) => void;
 }
@@ -321,6 +326,7 @@ export interface XRUIContext {
 // relative to the headsed
 export function setupXRUI(panelRot: Object3D, context: XRUIContext) {
     getSkyboxOpacity = context.getSkyboxOpacity;
+    contextConnectionHealth = context.getConnectionHealth;
 
     // root container for the entire UI
     controlPanel = new Container({
@@ -548,6 +554,15 @@ export function setupXRUI(panelRot: Object3D, context: XRUIContext) {
         alignItems: "center",
     });
 
+    connectionHealthText = new UIText({
+        fontSize: 2,
+        color: 0xcccccc,
+        anchorX: "center",
+        anchorY: "middle",
+        whiteSpace: "pre",
+        wordBreak: "keep-all",
+    });
+
     connectedControlsRow = new Container({
         flexDirection: "column",
         width: "100%",
@@ -649,7 +664,7 @@ export function setupXRUI(panelRot: Object3D, context: XRUIContext) {
     });
     colocationStatusText.setProperties({ text: "", display: "none" } as any);
 
-    connectedRow.add(colocationBtn, colocationStatusText, backgroundModePanel);
+    connectedRow.add(colocationBtn, colocationStatusText, backgroundModePanel, connectionHealthText);
     connectedRow.setProperties({ display: "none" } as any);
 
     uiContainer.add(connectedRow);
@@ -698,6 +713,19 @@ export function updateXRUI(
     controllers: Group[] = [] 
 ) {
     if (controlPanel) {
+        if (isConnectedToServer && connectionHealthText) {
+            const health = contextConnectionHealth?.();
+            if (health) {
+                const label = `${health.status.toUpperCase()} | FRAME: ${health.frames}/s | STATE: ${health.states}/s | RTT: ${health.rtt} ms`;
+                if (label !== lastConnectionHealthLabel) {
+                    connectionHealthText.setProperties({
+                        text: label,
+                        color: health.status === 'connected' ? 0x81c784 : 0xffb74d,
+                    });
+                    lastConnectionHealthLabel = label;
+                }
+            }
+        }
         controlPanel.update(dt * 1000);
         updateForceTypeButtons();
 

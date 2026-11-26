@@ -8,6 +8,7 @@ export type SetupMessageData = {
 
 export type ConnectMessageData = {
   host: string;
+  connectionId: number;
 }
 
 export type CommandRequestData = {
@@ -49,6 +50,7 @@ export type ServerCommandMessage = {
 
 export type SendMessageData = {
   frame: Partial<TestFrame>;
+  connectionId: number;
   command?: ServerCommandMessage | ServerCommandMessage[];
   event?: "open" | "close";
 }
@@ -60,7 +62,7 @@ function isUint8Array(value: unknown): value is Uint8Array {
   return value instanceof Uint8Array;
 }
 
-function connectToHost(host: string) {
+function connectToHost(host: string, connectionId: number) {
   if (!port) {
     console.error("Port not initialized");
     return;
@@ -73,26 +75,38 @@ function connectToHost(host: string) {
 
   console.log("CONNECTING", host);
 
-  socket = new WebSocket(host);
+  let newSocket: WebSocket;
+  try {
+    newSocket = new WebSocket(host);
+  } catch (error) {
+    console.error("Failed to connect WebSocket", error);
+    port.postMessage({ frame: {}, connectionId, event: "close" } as SendMessageData);
+    return;
+  }
+  socket = newSocket;
 
-  socket.addEventListener("open", (event) => {
+  newSocket.addEventListener("open", (event) => {
+    if (socket !== newSocket) return;
     console.log("SOCKET CONNECTED", event);
-    port?.postMessage({ frame: {}, event: "open" } as SendMessageData);
+    port?.postMessage({ frame: {}, connectionId, event: "open" } as SendMessageData);
   });
 
-  socket.addEventListener("close", (event) => {
+  newSocket.addEventListener("close", (event) => {
+    if (socket !== newSocket) return;
     console.log("CLOSE", event);
-    port?.postMessage({ frame: {}, event: "close" } as SendMessageData);
+    port?.postMessage({ frame: {}, connectionId, event: "close" } as SendMessageData);
   });
 
-  socket.addEventListener("error", (event) => {
+  newSocket.addEventListener("error", (event) => {
+    if (socket !== newSocket) return;
     console.log("ERROR", event);
   });
 
-  socket.addEventListener("message", async (event) => {
+  newSocket.addEventListener("message", async (event) => {
     const data = event.data instanceof Blob 
       ? unpack(await event.data.arrayBuffer()) as TestMessageData
       : JSON.parse(event.data) as TestMessageData;
+    if (socket !== newSocket) return;
     const frame: Partial<TestFrame> = {};
 
     const transfer: Transferable[] = [];
@@ -156,7 +170,7 @@ function connectToHost(host: string) {
       frame.state = data.state;
     }
 
-    port!.postMessage({ frame, command: data.command } as SendMessageData, transfer);
+    port!.postMessage({ frame, command: data.command, connectionId } as SendMessageData, transfer);
   });
 }
 
@@ -175,7 +189,7 @@ onmessage = (event) => {
     return;
   }
 
-  if ('host' in data && data.host) {
-    connectToHost(data.host);
+  if ('host' in data) {
+    connectToHost(data.host, data.connectionId);
   }
 };
