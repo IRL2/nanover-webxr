@@ -81,20 +81,8 @@ Create a runner from the WebXR constructor, which handles SSL self-signing autom
 ```python
 imd_runner = OmniRunner.with_webxr_server(simulation, name="webxr-nanover-server")
 imd_runner.load(0)
-```
-
-The server also hosts a small landing page. Opening this page once lets the device trust the self-signed certificate, otherwise wss connections might not work (won't work in Firefox anyway). This step is necessary for the Meta Quest Browser:
-
-```python
-from nanover.utilities.network import get_local_ip
-
-services = imd_runner.app_server.service_hub.properties["services"]
-print(f"Local:  https://localhost:{services['https']}")
-print(f"Network:  https://{get_local_ip()}:{services['https']}")
-```
-
-Advertise on cloud discovery:
-
-```python
+#Advertise on cloud discovery
 imd_runner.advertise_on_web_discovery(endpoint="irl-discovery.onrender.com")
 ```
+When joining the server, you will be redirected to a landing page that will let the device trust the self-signed certificate, otherwise, wss connections will not work (the do not work in Firefox anyway).
+
