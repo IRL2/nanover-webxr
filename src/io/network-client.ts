@@ -72,6 +72,7 @@ export type UserCommand = {
 };
 
 const BOX_EDGE_WIDTH_PX = 3;
+const USER_COMMANDS_REFRESH_MS = 1000;
 
 const RENDERER_NAIVE = 0;
 const RENDERER_CARTOON = 1;
@@ -102,6 +103,9 @@ export class NetworkClient {
   private readonly connectionHealth = new ConnectionHealth();
   private connectionId = 0;
   private stateFlushTimer: number | undefined;
+  private userCommandsRefreshTimer: number | undefined;
+  private nextUserCommandsRefreshId = 0;
+  private activeUserCommandsRefreshId: number | undefined;
 
   private topologyNames: string[] | null = null;
   private topologyResidues: Int32Array | null = null;
@@ -148,6 +152,7 @@ export class NetworkClient {
   private notificationHandler: ((message: string) => void) | null = null;
   private userCommandsHandler: ((commands: UserCommand[]) => void) | null = null;
   private userCommands: UserCommand[] = [];
+  private userCommandsSignature = '';
   private readonly publishedCursorKeys = new Set<string>();
   private readonly lastSentCursors = new Map<string, string>();
 
@@ -191,12 +196,13 @@ export class NetworkClient {
 
   connect(host: string) {
     this.stopStateFlush();
+    this.stopUserCommandsRefresh();
     this.connectionId += 1;
     this.connectionHealth.setStatus('connecting');
     writeSceneState(this.objects, this.lastSentSceneState);
     this.hasSentSceneState = true;
     this.localInteractionIds.clear();
-    this.setUserCommands([]);
+    this.resetUserCommands();
     this.primitivesRenderer.clear();
     this.onStateReset();
     this.publishedCursorKeys.clear();
@@ -358,6 +364,51 @@ export class NetworkClient {
     if (state) this.channel.port1.postMessage({ state });
   }
 
+  private stopUserCommandsRefresh() {
+    if (this.userCommandsRefreshTimer !== undefined) {
+      window.clearInterval(this.userCommandsRefreshTimer);
+      this.userCommandsRefreshTimer = undefined;
+    }
+    this.activeUserCommandsRefreshId = undefined;
+  }
+
+  private startUserCommandsRefresh() {
+    this.stopUserCommandsRefresh();
+    this.userCommandsRefreshTimer = window.setInterval(
+      () => this.refreshUserCommands(),
+      USER_COMMANDS_REFRESH_MS,
+    );
+  }
+
+  private refreshUserCommands() {
+    if (this.activeUserCommandsRefreshId !== undefined) {
+      return;
+    }
+
+    const refreshId = ++this.nextUserCommandsRefreshId;
+    const connectionId = this.connectionId;
+    this.activeUserCommandsRefreshId = refreshId;
+
+    void this.runCommand('commands/list')
+      .then((result) => {
+        if (connectionId !== this.connectionId || refreshId !== this.activeUserCommandsRefreshId) {
+          return;
+        }
+        this.applyUserCommands(this.parseUserCommands(result));
+      })
+      .finally(() => {
+        if (refreshId === this.activeUserCommandsRefreshId) {
+          this.activeUserCommandsRefreshId = undefined;
+        }
+      });
+  }
+
+  private resetUserCommands() {
+    this.activeUserCommandsRefreshId = undefined;
+    this.userCommandsSignature = '';
+    this.setUserCommands([]);
+  }
+
   private onWorkerMessage = (event: MessageEvent<WorkerSendMessageData>) => {
     const message = event.data;
     if (message.connectionId !== this.connectionId) return;
@@ -367,13 +418,13 @@ export class NetworkClient {
       this.stopStateFlush();
       this.stateFlushTimer = window.setInterval(() => this.flushState(), 33);
       this.registerNotifyCommand();
-      void this.runCommand('commands/list').then((result) => {
-        this.setUserCommands(this.parseUserCommands(result));
-      });
+      this.refreshUserCommands();
+      this.startUserCommandsRefresh();
     } else if (message.event === 'close') {
       this.stopStateFlush();
+      this.stopUserCommandsRefresh();
       this.connectionHealth.setStatus('disconnected');
-      this.setUserCommands([]);
+      this.resetUserCommands();
       this.primitivesRenderer.clear();
       this.onStateReset();
       this.publishedCursorKeys.clear();
@@ -511,6 +562,16 @@ export class NetworkClient {
   private setUserCommands(commands: UserCommand[]) {
     this.userCommands = commands;
     this.userCommandsHandler?.(commands);
+  }
+
+  private applyUserCommands(commands: UserCommand[]) {
+    const signature = JSON.stringify(commands);
+    if (signature === this.userCommandsSignature) {
+      return;
+    }
+
+    this.userCommandsSignature = signature;
+    this.setUserCommands(commands);
   }
 
   private parseUserCommands(result: unknown): UserCommand[] {
