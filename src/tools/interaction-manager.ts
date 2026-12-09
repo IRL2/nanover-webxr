@@ -9,7 +9,7 @@ import {
   Vector3,
   WebXRSpaceEventMap,
 } from 'three';
-import { forceType, forceScale, selectionTarget } from '../state';
+import { forceType, forceScale, selectionTarget, suggestions } from '../state';
 import { LiveInteractionState } from '../core/live-frame-state';
 import { simulationToWorld, updateSceneMatrixWorld } from '../core/scene-transform';
 import { NaiveRenderer } from '../visuals/NaiveRenderer';
@@ -65,6 +65,7 @@ export class InteractionManager {
 
   private currentPositions: Float32Array | null = null;
   private particleResidues: Int32Array | null = null;
+  private particleElements: Uint8Array | null = null;
   private interactionIdCounter = 0;
   private sendInteraction: InteractionSender = () => {};
   private ownerId = '';
@@ -109,6 +110,10 @@ export class InteractionManager {
     }
   }
 
+  setParticleElements(elements: Uint8Array | null) {
+    this.particleElements = elements;
+  }
+
   setParticleResidues(residues: Int32Array | null) {
     this.particleResidues = residues;
   }
@@ -135,7 +140,7 @@ export class InteractionManager {
     }
 
     tipEntry.tip.getWorldPosition(this.worldPos);
-    const particle = this.findNearbyParticle(this.worldPos, tipEntry.maxDistance);
+    const particle = this.findNearbyParticle(this.worldPos, this.effectiveRange(tipEntry.maxDistance));
     if (particle === undefined) {
       return;
     }
@@ -252,7 +257,7 @@ export class InteractionManager {
         }
 
         tip.getWorldPosition(this.worldPos);
-        const particle = this.findNearbyParticle(this.worldPos, maxDistance);
+        const particle = this.findNearbyParticle(this.worldPos, this.effectiveRange(maxDistance));
 
         if (particle !== undefined) {
           if (selectionTarget === 'residue' && this.particleResidues) {
@@ -365,6 +370,10 @@ export class InteractionManager {
     return true;
   }
 
+  private effectiveRange(defaultRange: number): number {
+    return suggestions.range === undefined ? defaultRange : suggestions.range * this.objects.scale.x;
+  }
+
   private findNearbyParticle(worldPos: Vector3, maxDistance = MAX_INTERACTION_DISTANCE): number | undefined {
     const closest = this.findClosestAtoms(worldPos, 1);
     if (closest.length === 0) {
@@ -389,7 +398,11 @@ export class InteractionManager {
 
     const atomCount = this.currentPositions.length / 3;
     const distances: { index: number; distance: number }[] = [];
+    const skipHydrogens = suggestions.hydrogens === false && this.particleElements !== null;
     for (let i = 0; i < atomCount; i += 1) {
+      if (skipHydrogens && this.particleElements![i] === 1) {
+        continue;
+      }
       this.atomPos.fromArray(this.currentPositions, i * 3);
       distances.push({
         index: i,

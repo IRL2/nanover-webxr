@@ -24,6 +24,7 @@ import { XRButton } from 'three/examples/jsm/webxr/XRButton.js';
 import { OBJLoader } from 'three/examples/jsm/Addons.js';
 import { reversePainterSortStable } from '@pmndrs/uikit';
 import { toggleFullScreen } from './helpers/fullscreen';
+import { suggestions } from './state';
 import { resizeRendererToDisplaySize } from './helpers/responsiveness';
 import './style.css';
 import NaiveRenderer from './visuals/NaiveRenderer';
@@ -237,9 +238,9 @@ class SceneApp {
     setupXRUI(this.panelRot, {
       getFrameSeek: () => this.frameSeek,
       getFramePlay: () => this.framePlay,
-      getSkyboxOpacity: () => this.skyboxOpacity,
+      getSkyboxOpacity: () => 100 - this.skyboxOpacity,
       getConnectionHealth: () => this.networkClient.getConnectionHealth(),
-      setSkyboxOpacity: opacity => this.setSkyboxOpacity(opacity),
+      setSkyboxOpacity: passthrough => this.setSkyboxOpacity(100 - passthrough),
       recenter: this.recenter,
       publishSharedState: (updates, removals) => this.networkClient.setSharedState(updates, removals),
       runCommand: (name, args) => this.networkClient.runCommand(name, args),
@@ -250,8 +251,8 @@ class SceneApp {
       getFramePlay: () => this.framePlay,
       updateTrajectoryName: this.updateTrajectoryName,
       setCartoonStyle: style => this.networkClient.setCartoonStyle(style),
-      getSkyboxOpacity: () => this.skyboxOpacity,
-      setSkyboxOpacity: opacity => this.setSkyboxOpacity(opacity),
+      getSkyboxOpacity: () => 100 - this.skyboxOpacity,
+      setSkyboxOpacity: passthrough => this.setSkyboxOpacity(100 - passthrough),
       runCommand: (name, args) => this.networkClient.runCommand(name, args),
       connectToServer: (host: string) => {
         this.networkClient.connect(host);
@@ -518,6 +519,9 @@ class SceneApp {
     }
 
     this.cameraControls.update();
+    if (suggestions.passthrough !== undefined) {
+      this.setSkyboxOpacity((1 - suggestions.passthrough) * 100);
+    }
     this.networkClient.updateLocalState(this.xrInput.collectAvatarComponents(), this.xrInput.collectCursors());
     this.renderer.render(this.scene, this.camera);
     this.stats.end();

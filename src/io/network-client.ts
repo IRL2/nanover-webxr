@@ -21,12 +21,13 @@ import { InteractionManager, InteractionUpdate } from '../tools/interaction-mana
 import {
   LiveAvatarState,
   LiveInteractionState,
+  LiveSceneTransform,
   LiveSelectionState,
   normalizeLivePayload,
   ROOT_SELECTION_ID,
 } from '../core/live-frame-state';
 import { AvatarComponentsState } from '../core/avatar-state';
-import { setForceType } from '../state';
+import { applySuggestions, suggestions } from '../state';
 import {
   CommandRegisterData,
   CommandRequestData,
@@ -72,6 +73,8 @@ export type UserCommand = {
 };
 
 const BOX_EDGE_WIDTH_PX = 3;
+const MAX_PENDING_SCENES = 64;
+const SCENE_ECHO_EPSILON = 1e-4;
 const USER_COMMANDS_REFRESH_MS = 1000;
 
 const RENDERER_NAIVE = 0;
@@ -141,6 +144,9 @@ export class NetworkClient {
   private readonly localAvatarId = this.createLocalAvatarId();
   private readonly localAvatarName = `WebXR`;
   private readonly localAvatarColor = this.createLocalAvatarColor();
+  private hasBox = false;
+  private readonly pendingSentScenes: SceneStateTuple[] = [];
+  private readonly incomingSceneState: SceneStateTuple = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1];
   private readonly sceneCenter = new Vector3(0.5, 0.5, 0.5);
   private readonly sceneCenterWorld = new Vector3();
   private readonly currentSceneState: SceneStateTuple = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1];
@@ -282,6 +288,10 @@ export class NetworkClient {
       updates.scene = [...this.currentSceneState];
       copySceneState(this.currentSceneState, this.lastSentSceneState);
       this.hasSentSceneState = true;
+      this.pendingSentScenes.push([...this.currentSceneState] as SceneStateTuple);
+      if (this.pendingSentScenes.length > MAX_PENDING_SCENES) {
+        this.pendingSentScenes.shift();
+      }
     }
 
     updates[`avatar.${this.localAvatarId}`] = {
@@ -444,6 +454,16 @@ export class NetworkClient {
 
     this.handleCommandMessages(message.command);
 
+    if (message.frame.frame?.['frame.index'] === 0) {
+      this.topologyNames = null;
+      this.topologyResidues = null;
+      this.topologyResidueNames = null;
+      this.topologyChains = null;
+      this.lastPositions = normalized.positions ?? null;
+      this.interactionManager.setParticleResidues(null);
+      this.interactionManager.setParticleElements(null);
+    }
+
     if (normalized.residues) {
       this.interactionManager.setParticleResidues(normalized.residues);
     }
@@ -451,6 +471,7 @@ export class NetworkClient {
     let topologyChanged = false;
     if (normalized.elements && normalized.bonds) {
       this.lastElements = normalized.elements;
+      this.interactionManager.setParticleElements(normalized.elements);
       this.lastBonds = normalized.bonds;
       topologyChanged = true;
     }
@@ -487,12 +508,10 @@ export class NetworkClient {
     }
 
     if (normalized.hasStateUpdate && normalized.state) {
-      const suggestedForceType = normalized.state.raw['suggested.interaction.type'];
-      if (suggestedForceType === 'gaussian' || suggestedForceType === 'spring' || suggestedForceType === 'constant') {
-        setForceType(suggestedForceType);
-      }
+      applySuggestions(normalized.state.raw);
+      this.boxEdges.visible = this.hasBox && !suggestions.boxHidden;
 
-      this.applySceneState(normalized.state.scene);
+      this.applySceneState(normalized.state.scene, primitivesDelta?.updates?.scene !== undefined);
       this.applySelections(normalized.state.selections);
       const remoteAvatars: LiveAvatarState[] = [];
       for (const avatar of normalized.state.avatars) {
@@ -500,7 +519,7 @@ export class NetworkClient {
           remoteAvatars.push(avatar);
         }
       }
-      this.avatarRendering.render(remoteAvatars);
+      this.avatarRendering.render(suggestions.avatarsHidden ? [] : remoteAvatars);
       const remoteInteractions: LiveInteractionState[] = [];
       for (const interaction of normalized.state.interactions) {
         if (!this.localInteractionIds.has(interaction.id)) {
@@ -609,12 +628,33 @@ export class NetworkClient {
     return userCommands;
   }
 
-  private applySceneState(scene: {
-    position: [number, number, number];
-    rotation: [number, number, number, number];
-    scale: [number, number, number];
-  } | undefined) {
-    if (!scene) {
+  private consumeSceneEcho(scene: LiveSceneTransform): boolean {
+    const incoming = this.incomingSceneState;
+    incoming[0] = scene.position[0];
+    incoming[1] = scene.position[1];
+    incoming[2] = scene.position[2];
+    incoming[3] = scene.rotation[0];
+    incoming[4] = scene.rotation[1];
+    incoming[5] = scene.rotation[2];
+    incoming[6] = scene.rotation[3];
+    incoming[7] = scene.scale[0];
+    incoming[8] = scene.scale[1];
+    incoming[9] = scene.scale[2];
+
+    const index = this.pendingSentScenes.findIndex(
+      (sent) => !sceneStateChanged(sent, incoming, SCENE_ECHO_EPSILON),
+    );
+    if (index < 0) {
+      this.pendingSentScenes.length = 0;
+      return false;
+    }
+
+    this.pendingSentScenes.splice(0, index + 1);
+    return true;
+  }
+
+  private applySceneState(scene: LiveSceneTransform | undefined, sceneUpdated: boolean) {
+    if (!scene || !sceneUpdated || this.consumeSceneEcho(scene)) {
       return;
     }
 
@@ -691,18 +731,18 @@ export class NetworkClient {
       this.topologyResidues ?? [],
       this.topologyResidueNames ?? [],
       this.topologyChains ?? [],
-      simpleAtoms.size === 0 ? new Set<number>() : simpleAtoms,
+      simpleAtoms,
     );
     this.cartoonRenderer.setTopology(
       this.topologyNames ?? [],
       this.topologyResidues ?? [],
       this.topologyResidueNames ?? [],
       this.topologyChains ?? [],
-      splineAtoms.size === 0 ? new Set<number>() : splineAtoms,
+      splineAtoms,
     );
 
     // particles the ribbons cover are excluded from ball-and-stick; everything
-    // else (ligands, solvent, or atoms the ribbons cannot represent) defaults to it
+    // else not assigned to a cartoon selection (ligands, solvent) defaults to it
     const simpleRibbonResidues = this.simpleCartoonRenderer.ribbonResidues;
     const splineRibbonResidues = this.cartoonRenderer.ribbonResidues;
     const residues = this.topologyResidues;
@@ -711,14 +751,15 @@ export class NetworkClient {
       const residue = residues !== null ? residues[i] : -1;
       const ribbon = residues !== null
         && (simpleRibbonResidues.has(residue) || splineRibbonResidues.has(residue));
-      if (!ribbon) {
+
+      if (!ribbon && kinds[i] === RENDERER_NAIVE) {
         naiveAtoms.add(i);
       }
     }
 
     const colors = buildAtomColors(this.lastElements);
     this.liveRenderer.setData(
-      this.lastPositions ?? new Array(atomCount * 3),
+      this.lastPositions?.length === atomCount * 3 ? this.lastPositions : new Array(atomCount * 3).fill(0),
       colors,
       this.lastBonds,
       naiveAtoms,
@@ -757,7 +798,8 @@ export class NetworkClient {
     edgesGeometry.dispose();
     boxGeometry.dispose();
 
-    this.boxEdges.visible = true;
+    this.hasBox = true;
+    this.boxEdges.visible = !suggestions.boxHidden;
   }
 
   private createLocalAvatarId(): string {

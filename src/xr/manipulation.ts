@@ -1,3 +1,4 @@
+import { suggestions } from '../state';
 import { Group, Matrix4, Object3D, Quaternion, Vector3, WebXRSpaceEventMap } from 'three';
 
 export class SqueezeManipulation {
@@ -34,6 +35,9 @@ export class SqueezeManipulation {
   }
 
   startGrip(controller: Group<WebXRSpaceEventMap>) {
+    if (suggestions.boxLocked) {
+      return;
+    }
     if (this.grippingControllers.includes(controller)) {
       return;
     }
@@ -52,6 +56,9 @@ export class SqueezeManipulation {
   }
 
   update() {
+    if (suggestions.boxLocked && this.grippingControllers.length > 0) {
+      this.grippingControllers.length = 0;
+    }
     const gripCount = this.grippingControllers.length;
     if (gripCount === 0) {
       this.grabMode = 'none';
