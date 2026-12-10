@@ -695,11 +695,27 @@ export class NetworkClient {
 
     const atomCount = this.lastElements.length;
     const kinds = new Uint8Array(atomCount).fill(RENDERER_NAIVE);
+    const hiddenAtoms = new Uint8Array(atomCount);
 
     const root = this.lastSelections.find(({ id }) => id === ROOT_SELECTION_ID);
     if (root) {
       kinds.fill(rendererKind(root.renderer, this.cartoonStyle));
     }
+    for (const selection of this.lastSelections) {
+      if (!selection.hide) {
+        continue;
+      }
+      if (selection.particleIds === null) {
+        hiddenAtoms.fill(1);
+        continue;
+      }
+      for (const particle of selection.particleIds) {
+        if (particle >= 0 && particle < atomCount) {
+          hiddenAtoms[particle] = 1;
+        }
+      }
+    }
+
     for (const selection of this.lastSelections) {
       if (selection.id === ROOT_SELECTION_ID || selection.renderer === undefined) {
         continue;
@@ -720,6 +736,9 @@ export class NetworkClient {
     const simpleAtoms = new Set<number>();
     const splineAtoms = new Set<number>();
     for (let i = 0; i < atomCount; ++i) {
+      if (hiddenAtoms[i]) {
+        continue;
+      }
       if (kinds[i] === RENDERER_CARTOON) {
         simpleAtoms.add(i);
       } else if (kinds[i] === RENDERER_CARTOON_SPLINE) {
@@ -752,7 +771,7 @@ export class NetworkClient {
       const ribbon = residues !== null
         && (simpleRibbonResidues.has(residue) || splineRibbonResidues.has(residue));
 
-      if (!ribbon && kinds[i] === RENDERER_NAIVE) {
+      if (!hiddenAtoms[i] && !ribbon && kinds[i] === RENDERER_NAIVE) {
         naiveAtoms.add(i);
       }
     }
