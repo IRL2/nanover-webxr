@@ -16,6 +16,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import NaiveRenderer from '../visuals/NaiveRenderer';
 import { CartoonRenderer } from '../visuals/CartoonRenderer';
 import { SimpleCartoonRenderer } from '../visuals/SimpleCartoonRenderer';
+import { ProteinSurfaceRenderer } from '../visuals/ProteinSurfaceRenderer';
 import { AvatarRendering } from '../visuals/avatar-rendering';
 import { InteractionManager, InteractionUpdate } from '../tools/interaction-manager';
 import {
@@ -54,6 +55,7 @@ interface NetworkClientOptions {
   liveRenderer: NaiveRenderer;
   cartoonRenderer: CartoonRenderer;
   simpleCartoonRenderer: SimpleCartoonRenderer;
+  surfaceRenderer: ProteinSurfaceRenderer;
   avatarRendering: AvatarRendering;
   interactionManager: InteractionManager;
   primitivesRenderer: PrimitivesRenderer;
@@ -80,11 +82,15 @@ const USER_COMMANDS_REFRESH_MS = 1000;
 const RENDERER_NAIVE = 0;
 const RENDERER_CARTOON = 1;
 const RENDERER_CARTOON_SPLINE = 2;
+const RENDERER_SURFACE = 3;
 
-export type CartoonStyle = 'simple' | 'advanced';
+export type ProteinRendererStyle = 'simple' | 'advanced' | 'surface';
 
-function rendererKind(renderer: string | undefined, style: CartoonStyle): number {
+function rendererKind(renderer: string | undefined, style: ProteinRendererStyle): number {
   if (renderer && renderer.startsWith('cartoon')) {
+    if (style === 'surface') {
+      return RENDERER_SURFACE;
+    }
     return style === 'simple' ? RENDERER_CARTOON : RENDERER_CARTOON_SPLINE;
   }
   return RENDERER_NAIVE;
@@ -96,6 +102,7 @@ export class NetworkClient {
   private readonly liveRenderer: NaiveRenderer;
   private readonly cartoonRenderer: CartoonRenderer;
   private readonly simpleCartoonRenderer: SimpleCartoonRenderer;
+  private readonly surfaceRenderer: ProteinSurfaceRenderer;
   private readonly avatarRendering: AvatarRendering;
   private readonly interactionManager: InteractionManager;
   private readonly primitivesRenderer: PrimitivesRenderer;
@@ -118,13 +125,13 @@ export class NetworkClient {
   private lastBonds: Uint32Array | null = null;
   private lastPositions: Float32Array | null = null;
   private lastSelections: LiveSelectionState[] = [];
-  private cartoonStyle: CartoonStyle = 'advanced';
+  private proteinRendererStyle: ProteinRendererStyle = 'advanced';
 
-  setCartoonStyle(style: CartoonStyle) {
-    if (style === this.cartoonStyle) {
+  setProteinRendererStyle(style: ProteinRendererStyle) {
+    if (style === this.proteinRendererStyle) {
       return;
     }
-    this.cartoonStyle = style;
+    this.proteinRendererStyle = style;
     this.applyRenderers();
   }
   private lastSelectionSignature = '';
@@ -176,6 +183,7 @@ export class NetworkClient {
     this.liveRenderer = options.liveRenderer;
     this.cartoonRenderer = options.cartoonRenderer;
     this.simpleCartoonRenderer = options.simpleCartoonRenderer;
+    this.surfaceRenderer = options.surfaceRenderer;
     this.avatarRendering = options.avatarRendering;
     this.interactionManager = options.interactionManager;
     this.primitivesRenderer = options.primitivesRenderer;
@@ -224,6 +232,7 @@ export class NetworkClient {
     this.lastSelectionSignature = '';
     this.cartoonRenderer.visible = false;
     this.simpleCartoonRenderer.visible = false;
+    this.surfaceRenderer.visible = false;
     this.liveRenderer.visible = true;
     this.worker.postMessage({ host, connectionId: this.connectionId });
   }
@@ -500,6 +509,7 @@ export class NetworkClient {
       this.liveRenderer.setPositions(normalized.positions);
       this.cartoonRenderer.setPositions(normalized.positions);
       this.simpleCartoonRenderer.setPositions(normalized.positions);
+      this.surfaceRenderer.setPositions(normalized.positions);
       this.interactionManager.setCurrentPositions(normalized.positions);
     }
 
@@ -699,7 +709,7 @@ export class NetworkClient {
 
     const root = this.lastSelections.find(({ id }) => id === ROOT_SELECTION_ID);
     if (root) {
-      kinds.fill(rendererKind(root.renderer, this.cartoonStyle));
+      kinds.fill(rendererKind(root.renderer, this.proteinRendererStyle));
     }
     for (const selection of this.lastSelections) {
       if (!selection.hide) {
@@ -720,7 +730,7 @@ export class NetworkClient {
       if (selection.id === ROOT_SELECTION_ID || selection.renderer === undefined) {
         continue;
       }
-      const kind = rendererKind(selection.renderer, this.cartoonStyle);
+      const kind = rendererKind(selection.renderer, this.proteinRendererStyle);
       if (selection.particleIds === null) {
         kinds.fill(kind);
         continue;
@@ -735,6 +745,7 @@ export class NetworkClient {
     // each cartoon renderer only draws the particles assigned to it
     const simpleAtoms = new Set<number>();
     const splineAtoms = new Set<number>();
+    const surfaceAtoms = new Set<number>();
     for (let i = 0; i < atomCount; ++i) {
       if (hiddenAtoms[i]) {
         continue;
@@ -743,8 +754,11 @@ export class NetworkClient {
         simpleAtoms.add(i);
       } else if (kinds[i] === RENDERER_CARTOON_SPLINE) {
         splineAtoms.add(i);
+      } else if (kinds[i] === RENDERER_SURFACE) {
+        surfaceAtoms.add(i);
       }
     }
+    this.surfaceRenderer.setTopology(this.lastElements, surfaceAtoms, this.lastPositions);
     this.simpleCartoonRenderer.setTopology(
       this.topologyNames ?? [],
       this.topologyResidues ?? [],
@@ -787,6 +801,7 @@ export class NetworkClient {
     this.liveRenderer.visible = naiveAtoms.size > 0;
     this.simpleCartoonRenderer.visible = this.simpleCartoonRenderer.hasData;
     this.cartoonRenderer.visible = this.cartoonRenderer.hasData;
+    this.surfaceRenderer.visible = this.surfaceRenderer.hasData;
   }
 
   private updateBoxGeometry(box: Float32Array) {

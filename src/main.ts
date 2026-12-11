@@ -30,6 +30,7 @@ import './style.css';
 import NaiveRenderer from './visuals/NaiveRenderer';
 import { CartoonRenderer } from './visuals/CartoonRenderer';
 import { SimpleCartoonRenderer } from './visuals/SimpleCartoonRenderer';
+import { ProteinSurfaceRenderer } from './visuals/ProteinSurfaceRenderer';
 import {
   controlPanel,
   getColocationMode,
@@ -90,6 +91,7 @@ class SceneApp {
   private readonly live = new NaiveRenderer();
   private readonly cartoon = new CartoonRenderer();
   private readonly simpleCartoon = new SimpleCartoonRenderer();
+  private readonly surface = new ProteinSurfaceRenderer();
   private readonly trajectoryNameElement: HTMLElement | null;
   private readonly avatarRendering: AvatarRendering;
 
@@ -124,8 +126,10 @@ class SceneApp {
     this.objects.add(this.live);
     this.objects.add(this.cartoon);
     this.objects.add(this.simpleCartoon);
+    this.objects.add(this.surface);
     this.cartoon.visible = false;
     this.simpleCartoon.visible = false;
+    this.surface.visible = false;
     threeScene.add(this.panelRot);
     this.skyboxDome.frustumCulled = false;
     this.skyboxDome.renderOrder = -1000;
@@ -185,6 +189,7 @@ class SceneApp {
       liveRenderer: this.live,
       cartoonRenderer: this.cartoon,
       simpleCartoonRenderer: this.simpleCartoon,
+      surfaceRenderer: this.surface,
       avatarRendering: this.avatarRendering,
       interactionManager: this.interactionManager,
       primitivesRenderer: this.primitivesRenderer,
@@ -250,7 +255,7 @@ class SceneApp {
       getFrameSeek: () => this.frameSeek,
       getFramePlay: () => this.framePlay,
       updateTrajectoryName: this.updateTrajectoryName,
-      setCartoonStyle: style => this.networkClient.setCartoonStyle(style),
+      setProteinRendererStyle: style => this.networkClient.setProteinRendererStyle(style),
       getSkyboxOpacity: () => 100 - this.skyboxOpacity,
       setSkyboxOpacity: passthrough => this.setSkyboxOpacity(100 - passthrough),
       runCommand: (name, args) => this.networkClient.runCommand(name, args),
@@ -512,6 +517,7 @@ class SceneApp {
     this.primitivesRenderer.update(activeCamera);
     this.cartoon.update(dt, activeCamera);
     this.simpleCartoon.update(dt, activeCamera);
+    this.surface.update();
 
     if (!this.renderer.xr.isPresenting && resizeRendererToDisplaySize(this.renderer)) {
       this.camera.aspect = this.canvas.clientWidth / this.canvas.clientHeight;

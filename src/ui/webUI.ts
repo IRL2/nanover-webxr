@@ -15,7 +15,7 @@ export interface WebUIContext {
     updateTrajectoryName: (name: string) => void;
     connectToServer: (host: string) => void;
     runCommand: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
-    setCartoonStyle: (style: 'simple' | 'advanced') => void;
+    setProteinRendererStyle: (style: 'simple' | 'advanced' | 'surface') => void;
     getSkyboxOpacity: () => number;
     setSkyboxOpacity: (opacity: number) => void;
 }
@@ -79,9 +79,9 @@ export function setupWebUI(ctx: WebUIContext) {
 
     const cartoonSelect = document.getElementById('cartoon-style-select') as HTMLSelectElement | null;
     if (cartoonSelect) {
-        context.setCartoonStyle(cartoonSelect.value as 'simple' | 'advanced');
+        context.setProteinRendererStyle(cartoonSelect.value as 'simple' | 'advanced' | 'surface');
         cartoonSelect.addEventListener('change', () => {
-            context?.setCartoonStyle(cartoonSelect.value as 'simple' | 'advanced');
+            context?.setProteinRendererStyle(cartoonSelect.value as 'simple' | 'advanced' | 'surface');
         });
     }
 
