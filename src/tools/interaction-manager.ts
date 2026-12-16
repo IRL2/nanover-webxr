@@ -59,6 +59,7 @@ export class InteractionManager {
   private readonly simPos = new Vector3();
   private readonly worldPos = new Vector3();
   private readonly atomPos = new Vector3();
+  private readonly particleCentroid = new Vector3();
   private readonly inverseObjects = new Matrix4();
   private readonly remoteSimPos = new Vector3();
   private readonly sceneMatrix = new Matrix4();
@@ -208,8 +209,16 @@ export class InteractionManager {
       properties: this.interactionProperties(controller),
     });
 
-    const atomIndex = active.particles[0];
-    if (!this.getAtomWorldPosition(atomIndex, this.atomPos)) {
+    if (!this.currentPositions) {
+      return;
+    }
+    this.objects.updateWorldMatrix(true, false);
+    if (!this.getParticlesCentroidWorld(
+      active.particles,
+      this.currentPositions,
+      this.objects.matrixWorld,
+      this.atomPos,
+    )) {
       return;
     }
 
@@ -289,36 +298,21 @@ export class InteractionManager {
     this.sceneMatrix.copy(updateSceneMatrixWorld(this.objects));
 
     for (const interaction of interactions) {
+      if (!framePositions || !this.getParticlesCentroidWorld(
+        interaction.particles,
+        framePositions,
+        this.sceneMatrix,
+        this.atomPos,
+      )) {
+        continue;
+      }
+
       if (interaction.position) {
         this.remoteSimPos.fromArray(interaction.position);
         simulationToWorld(this.sceneMatrix, this.remoteSimPos, this.worldPos);
       } else {
-        const atomIndex = interaction.particles[0];
-        if (!framePositions) {
-          continue;
-        }
-
-        const from = atomIndex * 3;
-        if (from + 2 >= framePositions.length) {
-          continue;
-        }
-
-        this.remoteSimPos.fromArray(framePositions, from);
-        simulationToWorld(this.sceneMatrix, this.remoteSimPos, this.worldPos);
+        this.worldPos.copy(this.atomPos);
       }
-
-      if (!framePositions) {
-        continue;
-      }
-
-      const atomIndex = interaction.particles[0];
-      const from = atomIndex * 3;
-      if (from + 2 >= framePositions.length) {
-        continue;
-      }
-
-      this.remoteSimPos.fromArray(framePositions, from);
-      simulationToWorld(this.sceneMatrix, this.remoteSimPos, this.atomPos);
 
       const remoteLine = this.getRemoteLine(renderedLineCount);
       renderedLineCount += 1;
@@ -367,6 +361,44 @@ export class InteractionManager {
     }
 
     target.fromArray(this.currentPositions, from).applyMatrix4(this.objects.matrixWorld);
+    return true;
+  }
+
+  private getParticlesCentroidWorld(
+    particles: number[],
+    positions: ArrayLike<number>,
+    transform: Matrix4,
+    target: Vector3,
+  ): boolean {
+    this.particleCentroid.set(0, 0, 0);
+    let particleCount = 0;
+
+    for (const particle of particles) {
+      const offset = particle * 3;
+      if (offset < 0 || offset + 2 >= positions.length) {
+        continue;
+      }
+
+      const x = positions[offset];
+      const y = positions[offset + 1];
+      const z = positions[offset + 2];
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+        continue;
+      }
+
+      this.particleCentroid.x += x;
+      this.particleCentroid.y += y;
+      this.particleCentroid.z += z;
+      particleCount += 1;
+    }
+
+    if (particleCount === 0) {
+      return false;
+    }
+
+    target.copy(this.particleCentroid)
+      .multiplyScalar(1 / particleCount)
+      .applyMatrix4(transform);
     return true;
   }
 

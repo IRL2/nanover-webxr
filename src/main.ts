@@ -381,6 +381,31 @@ class SceneApp {
       });
     uikitFolder.open();
 
+    const surfaceSettings = this.surface.getDebugSettings();
+    const surfaceFolder = gui.addFolder('Protein Surface');
+    const updateSurfaceSettings = () => this.surface.setDebugSettings(surfaceSettings);
+    surfaceFolder
+      .add(surfaceSettings, 'resolution', 16, 96, 1)
+      .name('Resolution')
+      .onFinishChange(updateSurfaceSettings);
+    surfaceFolder
+      .add(surfaceSettings, 'maxPolygons', 1_000, 500_000, 1_000)
+      .name('Max Polygons')
+      .onFinishChange(updateSurfaceSettings);
+    surfaceFolder
+      .add(surfaceSettings, 'gaussianBlur', 0.1, 5, 0.1)
+      .name('Gaussian Blur')
+      .onFinishChange(updateSurfaceSettings);
+    surfaceFolder
+      .add(surfaceSettings, 'cutoffRadius', 1, 3, 0.1)
+      .name('Cutoff Radius')
+      .onFinishChange(updateSurfaceSettings);
+    surfaceFolder
+      .add(surfaceSettings, 'surfaceMargin', 0.05, 1.5, 0.01)
+      .name('Surface Margin')
+      .onFinishChange(updateSurfaceSettings);
+    surfaceFolder.open();
+
     const connect = (host: string) => {
       this.networkClient.connect(host);
       this.trajectoryLoader.hideAll();
