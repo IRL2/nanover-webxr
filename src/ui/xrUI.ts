@@ -7,6 +7,8 @@ import { setupXRPlaybackUI } from './xrPlaybackUI';
 import { showNotification } from './xrNotification';
 import type { UserCommand } from '../io/network-client';
 import type { ConnectionHealthSnapshot } from '../io/connection-health';
+import { AVATAR_COLORS, type AvatarProfile } from '../core/avatar-profile';
+import { XRNameInput } from './xrNameInput';
 import {
   forceType,
   forceScale,
@@ -39,6 +41,7 @@ let connectedControlsRow: Container | undefined;
 let connectionHealthText: UIText | undefined;
 let lastConnectionHealthLabel = '';
 let contextConnectionHealth: (() => ConnectionHealthSnapshot) | undefined;
+let nameInput: XRNameInput | undefined;
 let playbackUI: ReturnType<typeof setupXRPlaybackUI> | undefined;
 let userCommandsPanel: Container | undefined;
 let renderUserCommands: ((commands: UserCommand[]) => void) | undefined;
@@ -131,6 +134,18 @@ export function setColocationStatusText(text: string) {
 export function setUserCommands(commands: UserCommand[]) {
     userCommands = commands;
     renderUserCommands?.(commands);
+}
+
+export function getNameKeyboardHitDistance(controller: Object3D): number | undefined {
+    return nameInput?.hitDistance(controller);
+}
+
+export function pressNameKeyboard(controller: Object3D): boolean {
+    return nameInput?.press(controller) ?? false;
+}
+
+export function releaseNameKeyboard(controller: Object3D) {
+    nameInput?.release(controller);
 }
 
 function updateSimulationPlayButtonLabel() {
@@ -318,6 +333,8 @@ export interface XRUIContext {
     runCommand: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
     getSkyboxOpacity: () => number;
     getConnectionHealth: () => ConnectionHealthSnapshot;
+    getXRSession: () => XRSession | null;
+    avatarProfile: AvatarProfile;
     setSkyboxOpacity: (opacity: number) => void;
     publishSharedState?: (updates: Record<string, unknown>, removals?: string[]) => void;
 }
@@ -671,6 +688,92 @@ export function setupXRUI(panelRot: Object3D, context: XRUIContext) {
     updateColocationUI();
     updateForceTypeButtons();
 
+    const optionsPanel = new Container({
+        sizeX: 0.9,
+        flexDirection: "column",
+        alignItems: "center",
+        backgroundColor: 0x1a1a1a,
+        padding: 5,
+        gap: 4,
+        borderRadius: 4,
+        display: "none",
+    });
+    const optionsButtons: UIKitButton[] = [];
+    const nameButton = createUIButton('', 0x546E7A, () => {
+        const session = context.getXRSession();
+        if (!session) {
+            showNotification('Enter WebXR to edit your name');
+            return;
+        }
+        void nameInput?.open();
+    });
+    nameButton.container.setProperties({ width: 70 } as any);
+    setButtonTextSize(nameButton, 2.2);
+    optionsButtons.push(nameButton);
+    const updateNameLabel = (preview: string | null = null) => {
+        (nameButton.container.children[0] as UIText).setProperties({
+            text: preview === null ? `NAME: ${context.avatarProfile.name}` : `NEW NAME: ${preview || '_'}`,
+        });
+    };
+    nameInput = new XRNameInput(
+        panelRot,
+        nameButton.container,
+        updateNameLabel,
+        text => context.avatarProfile.setName(text),
+        error => {
+            console.error('Failed to load XR keyboard', error);
+            showNotification('Failed to load XR keyboard');
+        },
+    );
+    updateNameLabel();
+    optionsPanel.add(nameButton.container);
+
+    const colorButtons: UIKitButton[] = [];
+    const updateColorSelection = () => {
+        colorButtons.forEach((button, index) => {
+            (button.container.children[0] as UIText).setProperties({
+                text: context.avatarProfile.selectedColor === AVATAR_COLORS[index] ? 'X' : '',
+            });
+        });
+    };
+    for (let row = 0; row < 2; row++) {
+        const colorRow = new Container({
+            flexDirection: "row",
+            justifyContent: "center",
+            gap: 3,
+        });
+        for (const color of AVATAR_COLORS.slice(row * 4, row * 4 + 4)) {
+            const button = createUIButton('', color, () => {
+                context.avatarProfile.setColor(color);
+                updateColorSelection();
+            }, () => color);
+            button.container.setProperties({ width: 12, height: 9 } as any);
+            colorButtons.push(button);
+            optionsButtons.push(button);
+            colorRow.add(button.container);
+        }
+        optionsPanel.add(colorRow);
+    }
+    updateColorSelection();
+
+    let optionsOpen = false;
+    const optionsButton = createUIButton('OPTIONS', 0x546E7A, () => {
+        optionsOpen = !optionsOpen;
+        optionsPanel.setProperties({ display: optionsOpen ? 'flex' : 'none' });
+        for (const button of optionsButtons) {
+            const index = uikitButtons.indexOf(button);
+            if (optionsOpen && index < 0) uikitButtons.push(button);
+            if (!optionsOpen && index >= 0) uikitButtons.splice(index, 1);
+        }
+        if (!optionsOpen) nameInput?.close();
+    });
+    optionsButton.container.setProperties({ width: 30, height: 8 } as any);
+    setButtonTextSize(optionsButton, 2.3);
+    for (const button of optionsButtons) {
+        uikitButtons.splice(uikitButtons.indexOf(button), 1);
+    }
+    controlPanel.add(optionsButton.container, optionsPanel);
+
     grabHandle = new Container({
         width: 15,
         height: 3,
@@ -712,6 +815,7 @@ export function updateXRUI(
     maxFrames: number,
     controllers: Group[] = [] 
 ) {
+    if (!isPresenting) nameInput?.close();
     if (controlPanel) {
         if (isConnectedToServer && connectionHealthText) {
             const health = contextConnectionHealth?.();
@@ -727,6 +831,7 @@ export function updateXRUI(
             }
         }
         controlPanel.update(dt * 1000);
+        if (isPresenting) nameInput?.update(controllers);
         updateForceTypeButtons();
 
         playbackUI?.syncFrame(frameSeekValue, maxFrames);

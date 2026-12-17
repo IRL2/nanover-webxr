@@ -245,6 +245,8 @@ class SceneApp {
       getFramePlay: () => this.framePlay,
       getSkyboxOpacity: () => 100 - this.skyboxOpacity,
       getConnectionHealth: () => this.networkClient.getConnectionHealth(),
+      getXRSession: () => this.renderer.xr.getSession(),
+      avatarProfile: this.networkClient.avatarProfile,
       setSkyboxOpacity: passthrough => this.setSkyboxOpacity(100 - passthrough),
       recenter: this.recenter,
       publishSharedState: (updates, removals) => this.networkClient.setSharedState(updates, removals),

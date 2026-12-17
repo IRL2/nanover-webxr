@@ -14,6 +14,12 @@ try {
 }
 
 export default defineConfig({
+  resolve: {
+    alias: [
+      { find: /^three\/examples\/jsm\/loaders\/GLTFLoader$/, replacement: 'three/examples/jsm/loaders/GLTFLoader.js' },
+      { find: /^three$/, replacement: 'three/src/Three.js' },
+    ],
+  },
   server: {
     https,
     port: 5500,

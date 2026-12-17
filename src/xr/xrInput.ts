@@ -29,6 +29,9 @@ import { SqueezeManipulation } from './manipulation';
 import {
   endPanelGrabFor,
   getGrabHandle,
+  getNameKeyboardHitDistance,
+  pressNameKeyboard,
+  releaseNameKeyboard,
   resetPanelPlacement,
   startPanelGrab,
   UIKitButton,
@@ -438,6 +441,10 @@ export class XRInputManager {
   private addClicker(group: Group<WebXRSpaceEventMap>) {
     group.userData.hoveredUIKit = undefined;
     group.addEventListener('select', () => {
+      if (group.userData.suppressNextUIKitSelect === true) {
+        group.userData.suppressNextUIKitSelect = false;
+        return;
+      }
       const hovered = group.userData.hoveredUIKit as UIKitButton | undefined;
       hovered?.onClick();
     });
@@ -540,10 +547,16 @@ export class XRInputManager {
     const controller = this.controllers[index];
     const { pointer } = this.pointers[index];
 
+    controller.userData.suppressNextUIKitSelect = false;
     controller.userData.selectActive = true;
     this.setHeldButton(controller, 'primary', true);
     this.setHeldButton(controller, 'trigger', true);
 
+    if (pressNameKeyboard(controller)) {
+      controller.userData.keyboardSelect = true;
+      controller.userData.suppressNextUIKitSelect = true;
+      return;
+    }
     pointer.down({ timeStamp: performance.now(), button: 0 });
 
     const intersection = pointer.getIntersection();
@@ -572,6 +585,11 @@ export class XRInputManager {
     this.setHeldButton(controller, 'primary', false);
     this.setHeldButton(controller, 'trigger', false);
 
+    if (controller.userData.keyboardSelect === true) {
+      controller.userData.keyboardSelect = false;
+      releaseNameKeyboard(controller);
+      return;
+    }
     pointer.up({ timeStamp: performance.now(), button: 0 });
     endPanelGrabFor(controller);
     endCustomPanelGrabFor(controller);
@@ -682,9 +700,15 @@ export class XRInputManager {
   }
 
   private updateRayPointers(panelRoot: Object3D | undefined, extraPanelRoot?: Object3D) {
-    for (const { pointer, rayLine } of this.pointers) {
+    for (const { controller, pointer, rayLine } of this.pointers) {
       pointer.move(this.scene, { timeStamp: performance.now() });
       const intersection = pointer.getIntersection();
+      const keyboardDistance = getNameKeyboardHitDistance(controller);
+      if (keyboardDistance !== undefined) {
+        rayLine.visible = true;
+        rayLine.scale.z = Math.min(keyboardDistance, 2);
+        continue;
+      }
       const hitsPanel = Boolean(
         intersection &&
         ((panelRoot && this.isDescendantOf(intersection.object, panelRoot)) ||

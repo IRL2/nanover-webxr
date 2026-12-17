@@ -1,6 +1,5 @@
 import {
   BoxGeometry,
-  Color,
   DoubleSide,
   EdgesGeometry,
   Matrix3,
@@ -28,6 +27,7 @@ import {
   ROOT_SELECTION_ID,
 } from '../core/live-frame-state';
 import { AvatarComponentsState } from '../core/avatar-state';
+import { AvatarProfile } from '../core/avatar-profile';
 import { applySuggestions, suggestions } from '../state';
 import {
   CommandRegisterData,
@@ -149,8 +149,7 @@ export class NetworkClient {
   private readonly sharedState: Record<string, unknown> = {};
   private readonly pendingCommands = new Map<number, (value: unknown) => void>();
   private readonly localAvatarId = this.createLocalAvatarId();
-  private readonly localAvatarName = `WebXR`;
-  private readonly localAvatarColor = this.createLocalAvatarColor();
+  readonly avatarProfile = new AvatarProfile(() => window.localStorage);
   private hasBox = false;
   private readonly pendingSentScenes: SceneStateTuple[] = [];
   private readonly incomingSceneState: SceneStateTuple = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1];
@@ -305,8 +304,8 @@ export class NetworkClient {
 
     updates[`avatar.${this.localAvatarId}`] = {
       playerid: this.localAvatarId,
-      name: this.localAvatarName,
-      color: this.localAvatarColor,
+      name: this.avatarProfile.name,
+      color: this.avatarProfile.color,
       components: avatarComponents,
     };
 
@@ -858,11 +857,6 @@ export class NetworkClient {
     }
 
     return id;
-  }
-
-  private createLocalAvatarColor(): [number, number, number] {
-    const color = new Color().setHSL(Math.random(), 0.75, 0.55);
-    return [color.r, color.g, color.b];
   }
 
   private updateBoxEdgeResolution = () => {
